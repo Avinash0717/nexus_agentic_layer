@@ -40,5 +40,5 @@ async def plan(message,canvas_id,cid,instances,history,settings):
  for a in actions[:10]:
   t=a.get("tool_id");v=a.get("action")
   if t not in CATALOG and not (t=="canvas" and v in ("list_tools","remove","reposition")):continue
-  a.setdefault("payload",{});a["requires_confirmation"]=v in ("delete","remove");a["id"]=str(uuid4());out.append(a)
+  a.setdefault("payload",{});a["requires_confirmation"]=v in ("delete","delete_category","remove");a["id"]=str(uuid4());out.append(a)
  return {"plan_id":str(uuid4()),"canvas_id":canvas_id,"conversation_id":cid,"assistant_message":summary,"intent_summary":summary,"actions":out,"requires_confirmation":any(a["requires_confirmation"] for a in out),"model_used":model,"created_at":datetime.now(timezone.utc).isoformat()}
