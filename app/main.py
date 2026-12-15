@@ -154,6 +154,35 @@ async def confirm(body: dict, authorization: str | None = Header(default=None)):
     finally:
         await client.close()
 
+@app.post("/v1/cancel")
+async def cancel(body: dict, authorization: str | None = Header(default=None)):
+    token = token_from(authorization)
+    cid = get_cid(body.get("conversation_id"), token)
+    plan_id = body.get("plan_id")
+    entry = sessions.data[cid]["plans"].get(plan_id)
+    if not entry:
+        raise HTTPException(404, "Pending plan not found or expired")
+
+    result = entry["plan"]
+    try:
+        canvas_id = int(body.get("canvas_id", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Valid canvas_id is required")
+    if canvas_id != result["canvas_id"]:
+        raise HTTPException(400, "Canvas mismatch")
+
+    client = client_for(token)
+    try:
+        await canvas_tools(client, canvas_id)
+        sessions.data[cid]["plans"].pop(plan_id, None)
+        message = "Cancelled. No changes were made."
+        sessions.add(cid, "assistant", message)
+        return {"cancelled": True, "message": message}
+    except LoomAPIError as error:
+        raise HTTPException(error.status_code or 502, error.details or str(error))
+    finally:
+        await client.close()
+
 @app.get("/v1/sessions/{conversation_id}")
 async def session(conversation_id: str, authorization: str | None = Header(default=None)):
     token = token_from(authorization)
