@@ -1,29 +1,77 @@
 from app.validation import validate
-async def canvas_tools(client,canvas_id):return await client.request("GET",f"/canvas/{canvas_id}/tools") or []
-async def execute(client,canvas_id,a):
- validate(a);t,v,p=a["tool_id"],a["action"],a.get("payload",{})
- if t=="canvas" and v=="list_tools":return await canvas_tools(client,canvas_id)
- if v in ("attach","remove","reposition"):
-  tools=await canvas_tools(client,canvas_id)
-  match=next((x for x in tools if x.get("id")==a.get("canvas_tool_id") or (v=="attach" and x.get("tool_id")==t)),None)
-  if v=="attach":
-   if match:return {"already_attached":True,"canvas_tool":match}
-   return await client.request("POST",f"/canvas/{canvas_id}/tools",json={"tool_id":t,"position":{"x":100,"y":100}})
-  if not match:raise ValueError("Canvas tool instance not found")
-  path=f"/canvas/{canvas_id}/tools/{match['id']}"
-  if v=="remove":return await client.request("DELETE",path)
-  return await client.request("PATCH",path,json={"position":p["position"]})
- tools=await canvas_tools(client,canvas_id);instance=a.get("canvas_tool_id") or next((x["id"] for x in tools if x.get("tool_id")==t),None)
- if not instance:raise ValueError(f"{t} tool is not on this canvas")
- base=f"/canvas/{canvas_id}/tools/{instance}";suffix={"tasks":"tasks","notes":"notes","calendar":"events","inventory":"inventory"}[t]
- if t=="inventory" and v in ("list_categories","create_category","delete_category"):
-  endpoint=f"{base}/inventory/categories"
-  if v=="list_categories":return await client.request("GET",endpoint)
-  if v=="create_category":return await client.request("POST",endpoint,json=p)
-  return await client.request("DELETE",f"{endpoint}/{p['category_id']}")
- endpoint=f"{base}/{suffix}"
- if v=="list":return await client.request("GET",endpoint)
- if v=="create":return await client.request("POST",endpoint,json=p)
- if v=="update":return await client.request("PATCH",f"{endpoint}/{p['id']}",json={k:x for k,x in p.items() if k!="id"})
- if v=="delete":return await client.request("DELETE",f"{endpoint}/{p['id']}")
- raise ValueError("Unsupported action")
+
+async def canvas_tools(client, canvas_id):
+    return await client.request("GET", f"/canvas/{canvas_id}/tools") or []
+
+async def ensure_tool_instance(client, canvas_id, tool_id, preferred_id=None):
+    tools = await canvas_tools(client, canvas_id)
+    if preferred_id is not None:
+        match = next((item for item in tools if item.get("id") == preferred_id and item.get("tool_id") == tool_id), None)
+        if not match:
+            raise ValueError("Requested canvas tool instance does not exist")
+        return match["id"]
+    match = next((item for item in tools if item.get("tool_id") == tool_id), None)
+    if match:
+        return match["id"]
+    created = await client.request(
+        "POST",
+        f"/canvas/{canvas_id}/tools",
+        json={"tool_id": tool_id, "position": {"x": 100, "y": 100}},
+    )
+    return created["id"]
+
+async def execute(client, canvas_id, action):
+    validate(action)
+    tool_id = action["tool_id"]
+    operation = action["action"]
+    payload = action.get("payload", {})
+
+    if tool_id == "canvas" and operation == "list_tools":
+        return await canvas_tools(client, canvas_id)
+
+    if tool_id == "canvas" and operation in ("remove", "reposition"):
+        items = await canvas_tools(client, canvas_id)
+        match = next((item for item in items if item.get("id") == action["canvas_tool_id"]), None)
+        if not match:
+            raise ValueError("Canvas tool instance not found")
+        path = f"/canvas/{canvas_id}/tools/{match['id']}"
+        if operation == "remove":
+            return await client.request("DELETE", path)
+        return await client.request("PATCH", path, json={"position": payload["position"]})
+
+    if operation == "attach":
+        items = await canvas_tools(client, canvas_id)
+        existing = next((item for item in items if item.get("tool_id") == tool_id), None)
+        if existing:
+            return {"already_attached": True, "canvas_tool": existing}
+        return await client.request(
+            "POST",
+            f"/canvas/{canvas_id}/tools",
+            json={"tool_id": tool_id, "position": {"x": 100, "y": 100}},
+        )
+
+    instance_id = await ensure_tool_instance(
+        client, canvas_id, tool_id, action.get("canvas_tool_id")
+    )
+    base = f"/canvas/{canvas_id}/tools/{instance_id}"
+    suffix = {"tasks": "tasks", "notes": "notes", "calendar": "events", "inventory": "inventory"}[tool_id]
+
+    if tool_id == "inventory" and operation in ("list_categories", "create_category", "delete_category"):
+        endpoint = f"{base}/inventory/categories"
+        if operation == "list_categories":
+            return await client.request("GET", endpoint)
+        if operation == "create_category":
+            return await client.request("POST", endpoint, json=payload)
+        return await client.request("DELETE", f"{endpoint}/{payload['category_id']}")
+
+    endpoint = f"{base}/{suffix}"
+    if operation == "list":
+        return await client.request("GET", endpoint)
+    if operation == "create":
+        return await client.request("POST", endpoint, json=payload)
+    if operation == "update":
+        data = {key: value for key, value in payload.items() if key != "id"}
+        return await client.request("PATCH", f"{endpoint}/{payload['id']}", json=data)
+    if operation == "delete":
+        return await client.request("DELETE", f"{endpoint}/{payload['id']}")
+    raise ValueError("Unsupported action")
