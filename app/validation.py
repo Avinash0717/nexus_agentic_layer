@@ -55,7 +55,7 @@ def validate(action):
         raise ValueError("Unexpected payload fields")
     if REQUIRED.get((tool_id, operation), set()) - set(payload):
         raise ValueError("Missing required payload fields")
-    if operation in ("update", "delete") and not payload.get("id") and not (tool_id == "inventory" and operation == "delete"):
+    if operation in ("update", "delete") and not payload.get("id"):
         raise ValueError("Record id required")
     if tool_id == "inventory" and operation == "delete_category" and not payload.get("category_id"):
         raise ValueError("Category id required")
